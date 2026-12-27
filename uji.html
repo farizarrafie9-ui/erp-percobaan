@@ -71,7 +71,7 @@ const $ = id => document.getElementById(id);
 const rp = n => n == null ? "-" : "Rp" + Math.round(n).toLocaleString("id-ID");
 let db, items = [], menus = [], view = "hpp";
 
-try { $("url").value = localStorage.url || ""; $("key").value = localStorage.key || ""; } catch (e) {}
+try { $("url").value = localStorage.getItem("key") || ""; $("key").value = localStorage.key || ""; } catch (e) {}
 
 $("masuk").onclick = async () => {
   $("msg").textContent = "Memuat...";
