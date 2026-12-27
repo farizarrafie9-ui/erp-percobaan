@@ -47,7 +47,7 @@ th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
   <div id="form" hidden>
     <input id="tgl" type="date">
     <select id="shift"><option>Shift 1</option><option>Shift 2</option></select>
-    <select id="dari"><option>Supplier</option><option>Gudang</option><option>Bar</option><option>Kitchen</option><option>Bakery</option></select>
+    <select id="dari"><option>Supplier</option><option value="Opname">Stock opname</option><option>Gudang</option><option>Bar</option><option>Kitchen</option><option>Bakery</option></select>
     <select id="ke"><option value="">Ke...</option><option>Bar</option><option>Kitchen</option><option>Bakery</option><option>Gudang</option></select>
     <input id="item" list="daftar" placeholder="Ketik nama atau kode item">
     <datalist id="daftar"></datalist>
@@ -174,11 +174,11 @@ const cariItem = () => items.find(i => i.kode_item === $("item").value.split("|"
 const nama = k => items.find(i => i.kode_item === k)?.nama_item || k;
 $("item").oninput = () => {
   const i = cariItem();
-  $("qty").placeholder = i ? "Qty (" + i.satuan + ")" : "Qty";
+  $("qty").placeholder = ($("dari").value === "Opname" ? "Jumlah fisik" : "Qty") + (i ? " (" + i.satuan + ")" : "");
   $("harga").placeholder = "Harga per " + (i ? i.satuan : "satuan") + " (boleh kosong)";
 };
 async function muat() {
-  const r = await db.from("mutasi_barang").select("*").in("tipe", ["Barang Masuk", "Transfer"]).order("id", { ascending: false }).limit(20);
+  const r = await db.from("mutasi_barang").select("*").in("tipe", ["Barang Masuk", "Transfer", "Opname"]).order("id", { ascending: false }).limit(20);
   if (r.error) { $("hasil").textContent = "Gagal memuat: " + r.error.message; return; }
   riwayat = r.data;
   tampil();
@@ -196,11 +196,15 @@ function isiKeranjang() {
 $("dari").onchange = () => {
   $("harga").hidden = $("dari").value !== "Supplier";
   $("harga").value = "";
-  keranjang.forEach(k => k.harga_unit = null);
+  keranjang = [];
+  isiKeranjang();
+  $("qty").placeholder = $("dari").value === "Opname" ? "Jumlah fisik hasil hitung" : "Qty";
 };
 $("tambah").onclick = () => {
   const i = cariItem(), qty = Number($("qty").value);
-  if (!i || !(qty > 0)) { $("hasil").textContent = "Pilih item dari daftar dan isi qty lebih dari 0."; return; }
+  const opname = $("dari").value === "Opname";
+  if (!i || $("qty").value === "" || !(opname ? qty >= 0 : qty > 0)) { $("hasil").textContent = "Pilih item dari daftar dan isi jumlahnya."; return; }
+  if (opname) keranjang = keranjang.filter(k => k.kode_item !== i.kode_item);
   keranjang.push({ kode_item: i.kode_item, qty, harga_unit: $("harga").value === "" ? null : Number($("harga").value) });
   $("item").value = $("qty").value = $("harga").value = $("hasil").textContent = "";
   isiKeranjang();
@@ -214,18 +218,31 @@ $("simpan").onclick = async () => {
   }
   $("simpan").disabled = $("tambah").disabled = true;
   try {
-    const tipe = dari === "Supplier" ? "Barang Masuk" : "Transfer";
-    const awal = (dari === "Supplier" ? "IN-" : "TRF-") + tgl.slice(2).replaceAll("-", "") + "-";
+    const tipe = dari === "Supplier" ? "Barang Masuk" : dari === "Opname" ? "Opname" : "Transfer";
+    const awal = (dari === "Supplier" ? "IN-" : dari === "Opname" ? "SO-" : "TRF-") + tgl.slice(2).replaceAll("-", "") + "-";
     const c = await db.from("mutasi_barang").select("keterangan").like("keterangan", awal + "%").order("keterangan", { ascending: false }).limit(1);
     if (c.error) throw c.error;
     const no = awal + String((c.data[0] ? Number(c.data[0].keterangan.slice(awal.length)) : 0) + 1).padStart(3, "0");
-    const r = await db.from("mutasi_barang").insert(keranjang.map(k => ({
-      ...k, tanggal: tgl, shift: $("shift").value, dari, ke, tipe, pic, keterangan: no
-    })));
-    if (r.error) throw r.error;
+    let rows = keranjang.map(k => ({ ...k, dari, ke }));
+    if (dari === "Opname") {
+      const st = await db.from("stok").select("kode_item,qty").eq("lokasi", ke);
+      if (st.error) throw st.error;
+      const ada = new Map(st.data.map(x => [x.kode_item, Number(x.qty)]));
+      rows = keranjang.map(k => {
+        const selisih = Math.round((k.qty - (ada.get(k.kode_item) || 0)) * 1000) / 1000;
+        return { kode_item: k.kode_item, qty: Math.abs(selisih), harga_unit: null,
+          dari: selisih > 0 ? "Opname" : ke, ke: selisih > 0 ? ke : "Opname" };
+      }).filter(x => x.qty > 0);
+    }
+    if (rows.length) {
+      const r = await db.from("mutasi_barang").insert(rows.map(x => ({
+        ...x, tanggal: tgl, shift: $("shift").value, tipe, pic, keterangan: no
+      })));
+      if (r.error) throw r.error;
+    }
     keranjang = [];
     isiKeranjang();
-    $("hasil").textContent = "Tersimpan: " + no;
+    $("hasil").textContent = rows.length ? "Tersimpan: " + no : "Jumlah fisik sama dengan stok, tidak ada yang berubah.";
     await muat();
   } catch (e) {
     $("hasil").textContent = "Gagal menyimpan: " + e.message;
