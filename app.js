@@ -27,7 +27,8 @@ async function muat(){
   if(!db)return;
   $("#v").innerHTML="<p>Memuat data...</p>";
   try{
-    const [a,b]=await Promise.all([semua("master_item",["nama_item","kode_item"]),semua("stok",["lokasi","kode_item"])]);
+    const [a,b,c]=await Promise.all([semua("master_item",["nama_item","kode_item"]),semua("stok",["lokasi","kode_item"]),semua("bom",["id"])]);
+    bom=c;
     items=a;stok=new Map(b.map(x=>[x.lokasi+"|"+x.kode_item,Number(x.qty)]));
     R();
   }catch(e){$("#v").innerHTML=`<div class="warn">Gagal memuat: ${esc(e.message)}</div><button class="p" onclick="muat()">Coba lagi</button>`}
@@ -35,9 +36,10 @@ async function muat(){
 
 function halLogin(pesan){
   let url="",key="";try{url=localStorage.url||"";key=localStorage.getItem("key")||""}catch(e){}
+  const tetap=window.SB?"hidden":"";if(window.SB){url=SB.url;key=SB.key}
   $("#v").innerHTML=`<h2>Masuk</h2><div class="f">
-  <label>Project URL<input id="url" value="${esc(url)}"></label>
-  <label>Publishable key<input id="key" value="${esc(key)}"></label>
+  <label ${tetap}>Project URL<input id="url" value="${esc(url)}"></label>
+  <label ${tetap}>Publishable key<input id="key" value="${esc(key)}"></label>
   <label>Email<input id="email" type="email"></label>
   <label>Password<input id="pass" type="password"></label></div>
   <button class="p" onclick="masuk()">Masuk</button><p>${esc(pesan||"")}</p>`;
@@ -106,8 +108,8 @@ function R(){
 (async function(){
   hdr();
   try{
-    if(localStorage.url&&localStorage.getItem("key")){
-      buat(localStorage.url,localStorage.getItem("key"));
+    if(window.SB||localStorage.url&&localStorage.getItem("key")){
+      buat(window.SB?SB.url:localStorage.url,window.SB?SB.key:localStorage.getItem("key"));
       const r=await db.auth.getSession();
       if(r.data.session)return muat();
     }
@@ -315,3 +317,81 @@ function cbInit(){}
   if(window.visualViewport){visualViewport.addEventListener("resize",place);visualViewport.addEventListener("scroll",place)}
 })();
 /* akhir JSUI */
+
+/* ---- Stock Opname, Manufacture, Riwayat ---- */
+var bom;
+async function nomor(pre,tgl){
+  const awal=pre+tgl.slice(2).replaceAll("-","")+"-";
+  const c=await db.from("mutasi_barang").select("keterangan").like("keterangan",awal+"%").order("keterangan",{ascending:false}).limit(1);
+  if(c.error)throw c.error;
+  return awal+String((c.data[0]?Number(c.data[0].keterangan.slice(awal.length)):0)+1).padStart(3,"0");
+}
+async function kirim(pre,tipe,tgl,rows){
+  const no=await nomor(pre,tgl);
+  const r=await db.from("mutasi_barang").insert(rows.map(x=>({...x,tanggal:tgl,shift:SHIFT,tipe,pic:PIC.trim(),keterangan:no})));
+  if(r.error)throw r.error;
+  return no;
+}
+async function proses(f){
+  if(sibuk)return;
+  if(!PIC.trim())return msg("Isi nama PIC dulu.",1);
+  sibuk=true;
+  try{const t=await f();if(t){await muat();msg(t)}}catch(e){msg("Gagal: "+e.message,1)}
+  sibuk=false;
+}
+const kepala=()=>`<label>Shift<select onchange="SHIFT=this.value">${["Shift 1","Shift 2","Shift 3"].map(s=>`<option ${s==SHIFT?"selected":""}>${s}</option>`).join("")}</select></label>
+  <label>PIC (Admin)<input value="${esc(PIC)}" oninput="PIC=this.value"></label>
+  <label>Tanggal<input type="date" id="d" value="${hariIni()}" max="${hariIni()}"></label>`;
+const lokasi=(id,label)=>`<label>${label}<select id="${id}"><option value="">-- Pilih --</option>${opsi(LOCS)}</select></label>`;
+const daftar=()=>`<datalist id="dl">${items.map(i=>`<option value="${esc(i.nama_item)}">${esc(i.kode_item)}</option>`).join("")}</datalist>`;
+
+V.so=()=>{GN=0;return `<h2>Stock Opname</h2><div class="info">Isi jumlah fisik. Item yang tidak diisi tidak diubah.</div><div class="f">${kepala()}${lokasi("lok","Departemen")}</div>
+  <div class="sc cards"><table class="fgrid"><thead><tr><th>Barang<th class="r">Jumlah fisik<th>Satuan<th></tr></thead><tbody id="gb">${baris()+baris()+baris()}</tbody></table></div>
+  <button onclick="tambahBaris()">+ Baris</button> <button class="p" onclick="simpanSO()">Simpan Penyesuaian Stok</button>${daftar()}`};
+function simpanSO(){proses(async()=>{
+  const lok=$("#lok").value,tgl=$("#d").value,hit=new Map();
+  if(!lok||!tgl){msg("Pilih departemen dan tanggal.",1);return}
+  for(const tr of document.querySelectorAll("#gb tr")){
+    const n=tr.dataset.i,nama=$("#gk-"+n).value.trim(),v=$("#gq-"+n).value;
+    if(!nama&&v==="")continue;
+    const i=pilih(nama);
+    if(!i||v===""||Number(v)<0){msg("Periksa barang dan jumlah: "+nama,1);return}
+    hit.set(i.kode_item,Number(v)*(Number($("#gu-"+n)?.value)||1));
+  }
+  if(!hit.size){msg("Isi minimal satu barang.",1);return}
+  const st=new Map((await semua("stok",["lokasi","kode_item"])).filter(x=>x.lokasi==lok).map(x=>[x.kode_item,Number(x.qty)]));
+  const rows=[];
+  for(const [k,q] of hit){
+    const s=Math.round((q-(st.get(k)||0))*1000)/1000;
+    if(s)rows.push({kode_item:k,qty:Math.abs(s),dari:s>0?"Opname":lok,ke:s>0?lok:"Opname"});
+  }
+  if(!rows.length){msg("Sama dengan stok, tidak ada perubahan.");return}
+  return "Tersimpan: "+await kirim("SO-","Opname",tgl,rows);
+})}
+
+const resep=()=>[...new Map(bom.map(b=>[b.kode_output,b.nama_output])).entries()];
+const nm=k=>items.find(i=>i.kode_item==k)?.nama_item||k;
+V.mf=()=>`<h2>Manufacture (WIP)</h2><div class="f">${kepala()}${lokasi("asal","Lokasi asal (bahan diambil)")}${lokasi("tuju","Lokasi tujuan (hasil masuk)")}
+  <label>Resep (BOM)<select id="res" onchange="lihat()"><option value="">-- Pilih --</option>${resep().sort((a,b)=>String(a[1]).localeCompare(b[1])).map(([k,n])=>`<option value="${esc(k)}">${esc(n||k)}</option>`).join("")}</select></label>
+  <label>Batch<input id="batch" type="number" min="0" step="any" value="1" oninput="lihat()"></label>
+  <label>Hasil aktual<input id="hasil" type="number" min="0" step="any" placeholder="Opsional"></label></div>
+  <div id="mp"></div><button class="p" onclick="simpanMf()">Simpan WIP</button>`;
+function lihat(){
+  const k=$("#res").value,b=Number($("#batch").value)||0;
+  $("#mp").innerHTML=k?`<div class="sc"><table><tr><th>Bahan<th class="r">Qty<th>Satuan</tr>${bom.filter(x=>x.kode_output==k).map(x=>`<tr><td>${esc(nm(x.kode_bahan))}<td class="r">${fmt(x.qty*b)}<td>${esc(x.satuan)}</tr>`).join("")}</table></div>`:"";
+}
+function simpanMf(){proses(async()=>{
+  const k=$("#res").value,b=Number($("#batch").value),asal=$("#asal").value,tuju=$("#tuju").value,tgl=$("#d").value;
+  if(!k||!(b>0)||!asal||!tuju||!tgl){msg("Lengkapi lokasi, resep, batch, dan tanggal.",1);return}
+  if(!items.some(i=>i.kode_item==k)){msg("Kode hasil "+k+" belum ada di Master Item.",1);return}
+  const lines=bom.filter(x=>x.kode_output==k),hasil=Number($("#hasil").value)||lines[0].hasil_resep*b;
+  const rows=lines.map(x=>({kode_item:x.kode_bahan,qty:x.qty*b,dari:asal,ke:"Produksi"}));
+  rows.push({kode_item:k,qty:hasil,dari:"Produksi",ke:tuju});
+  return "Tersimpan: "+await kirim("MFG-","Manufacture",tgl,rows);
+})}
+
+V.riw=()=>{setTimeout(async()=>{
+  const r=await db.from("mutasi_barang").select("*").order("id",{ascending:false}).limit(200);
+  if(tab!="riw")return;
+  $("#rhv").innerHTML=r.error?esc(r.error.message):`<div class="sc"><table><tr><th>Dokumen<th>Tanggal<th>Barang<th class="r">Qty<th>Dari<th>Ke<th>PIC</tr>${r.data.map(x=>`<tr><td>${esc(x.keterangan)}<td>${esc(x.tanggal)}<td>${esc(nm(x.kode_item))}<td class="r">${fmt(x.qty)}<td>${esc(x.dari)}<td>${esc(x.ke)}<td>${esc(x.pic)}</tr>`).join("")}</table></div>`;
+});return `<h2>Riwayat</h2><p>200 baris terakhir.</p><div id="rhv">Memuat...</div>`};
