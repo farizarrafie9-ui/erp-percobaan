@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ERP Bar &amp; Kitchen (percobaan)</title>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#14312c;--mute:#5d736e;--line:#cbd8d4;--accent:#0f6b5c;--warn:#a34a00}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1f1c;--card:#172c28;--ink:#e6f0ed;--mute:#9cb3ad;--line:#2d4641;--accent:#4fc2aa;--warn:#ffae63}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1{font-size:22px;margin:8px 0 16px}
+select,input,button{font:inherit;box-sizing:border-box;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+select,input{width:100%;margin-bottom:10px}
+button{cursor:pointer}
+button.on{background:var(--accent);border-color:var(--accent);color:var(--card)}
+nav{flex-wrap:wrap;display:flex;gap:8px;margin-bottom:10px}
+.wrap{overflow-x:auto;background:var(--card);border-radius:8px}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+.num{text-align:right;white-space:nowrap}
+.warn{color:var(--warn)}
+#msg{color:var(--warn)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>ERP Bar &amp; Kitchen (percobaan)</h1>
+
+<div id="login">
+  <input id="url" placeholder="Project URL, contoh https://xxxx.supabase.co">
+  <input id="key" placeholder="Publishable key (atau anon key)">
+  <input id="email" type="email" placeholder="Email akun">
+  <input id="pass" type="password" placeholder="Password akun">
+  <button id="masuk" class="on">Masuk</button>
+</div>
+
+<div id="app" hidden>
+  <nav>
+    <button id="tHpp" class="on">HPP menu</button>
+    <button id="tItem">Master item</button>
+    <button id="tMasuk">Mutasi barang</button>
+    <button id="tStok">Stok per bagian</button>
+    <button id="keluar">Keluar</button>
+  </nav>
+  <div id="form" hidden>
+    <input id="tgl" type="date">
+    <select id="shift"><option>Shift 1</option><option>Shift 2</option></select>
+    <select id="dari"><option>Supplier</option><option>Gudang</option><option>Bar</option><option>Kitchen</option><option>Bakery</option></select>
+    <select id="ke"><option value="">Ke...</option><option>Bar</option><option>Kitchen</option><option>Bakery</option><option>Gudang</option></select>
+    <input id="item" list="daftar" placeholder="Ketik nama atau kode item">
+    <datalist id="daftar"></datalist>
+    <input id="qty" type="number" min="0" step="any" placeholder="Qty">
+    <input id="harga" type="number" min="0" step="any" placeholder="Harga per satuan (boleh kosong)">
+    <input id="pic" placeholder="PIC">
+    <button id="tambah">Tambah ke daftar</button>
+    <p id="keranjang"></p>
+    <button id="simpan" class="on">Simpan semua</button>
+    <p id="hasil"></p>
+  </div>
+  <input id="cari" placeholder="Cari nama atau kode">
+  <div class="wrap"><table id="tabel"></table></div>
+</div>
+<p id="msg"></p>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const rp = n => n == null ? "-" : "Rp" + Math.round(n).toLocaleString("id-ID");
+let db, items = [], menus = [], view = "hpp";
+
+try { $("url").value = localStorage.url || ""; $("key").value = localStorage.key || ""; } catch (e) {}
+
+$("masuk").onclick = async () => {
+  $("msg").textContent = "Memuat...";
+  try {
+    const url = $("url").value.trim().replace(/\/+$/, ""), key = $("key").value.trim();
+    if (key.startsWith("sb_secret_")) throw new Error("Itu secret key. Pakai publishable key.");
+    db = supabase.createClient(url, key);
+    const login = await db.auth.signInWithPassword({ email: $("email").value.trim(), password: $("pass").value });
+    if (login.error) throw login.error;
+    try { localStorage.url = url; localStorage.key = key; } catch (e) {}
+
+    const [a, b] = await Promise.all([
+      db.from("master_item").select("*").order("nama_item"),
+      db.from("bom").select("*").order("id")
+    ]);
+    if (a.error || b.error) throw a.error || b.error;
+    items = a.data;
+    hitung(b.data);
+    $("pass").value = "";
+    $("login").hidden = true;
+    $("app").hidden = false;
+    $("msg").textContent = items.length ? "" : "Data kosong. Cek aturan baca (policy) di Supabase.";
+    $("daftar").textContent = "";
+    for (const i of items) $("daftar").append(new Option("", i.kode_item + " | " + i.nama_item));
+    $("tgl").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+    tampil();
+  } catch (e) {
+    $("msg").textContent = "Gagal: " + e.message;
+  }
+};
+
+function hitung(bom) {
+  const harga = new Map(items.map(i => [i.kode_item, i.harga_per_satuan]));
+  const m = new Map();
+  for (const r of bom) {
+    const k = r.kode_output + "|" + r.nama_output;
+    if (!m.has(k)) m.set(k, { kode: r.kode_output, nama: r.nama_output, hpp: 0, kurang: 0 });
+    const x = m.get(k), h = harga.get(r.kode_bahan);
+    if (h == null) x.kurang++;
+    else x.hpp += r.qty * h / r.hasil_resep;
+  }
+  menus = [...m.values()].sort((p, q) => String(p.nama).localeCompare(String(q.nama)));
+}
+
+function baris(cells, tag, warn) {
+  const tr = document.createElement("tr");
+  cells.forEach((c, i) => {
+    const el = document.createElement(tag);
+    el.textContent = c ?? "-";
+    if (i > 1) el.className = "num" + (warn && i === 3 ? " warn" : "");
+    tr.append(el);
+  });
+  $("tabel").append(tr);
+}
+
+function tampil() {
+  const q = $("cari").value.toLowerCase();
+  const cocok = (k, n) => (k + " " + n).toLowerCase().includes(q);
+  $("tabel").textContent = "";
+  $("form").hidden = view !== "masuk";
+  $("cari").hidden = view === "masuk";
+  if (view === "masuk") {
+    baris(["No", "Item", "Qty", "Dari - Ke"], "th");
+    for (const r of riwayat) baris([r.keterangan, nama(r.kode_item), r.qty, r.dari + " - " + r.ke], "td");
+  } else if (view === "stok") {
+    baris(["Bagian", "Item", "Qty", "Satuan"], "th");
+    for (const r of stok) if (cocok(r.kode_item, r.lokasi + " " + nama(r.kode_item)))
+      baris([r.lokasi, nama(r.kode_item), r.qty, items.find(i => i.kode_item === r.kode_item)?.satuan], "td");
+  } else if (view === "hpp") {
+    baris(["Kode", "Menu", "HPP", "Catatan"], "th");
+    for (const x of menus) if (cocok(x.kode, x.nama))
+      baris([x.kode, x.nama, rp(x.hpp), x.kurang ? x.kurang + " bahan tanpa harga" : "lengkap"], "td", x.kurang);
+  } else {
+    baris(["Kode", "Item", "Satuan", "Harga/satuan"], "th");
+    for (const i of items) if (cocok(i.kode_item, i.nama_item))
+      baris([i.kode_item, i.nama_item, i.satuan, rp(i.harga_per_satuan)], "td");
+  }
+}
+
+$("cari").oninput = tampil;
+for (const [id, v] of [["tHpp", "hpp"], ["tItem", "item"], ["tMasuk", "masuk"], ["tStok", "stok"]]) $(id).onclick = () => {
+  view = v;
+  $("tHpp").className = v === "hpp" ? "on" : "";
+  $("tItem").className = v === "item" ? "on" : "";
+  $("tMasuk").className = v === "masuk" ? "on" : "";
+  tampil();
+  $("tStok").className = v === "stok" ? "on" : "";
+  if (v === "masuk") muat();
+  if (v === "stok") muatStok();
+};
+
+let riwayat = [], stok = [];
+async function muatStok() {
+  const r = await db.from("stok").select("*").order("lokasi").order("kode_item");
+  $("msg").textContent = r.error ? "Gagal memuat stok: " + r.error.message : "";
+  stok = r.data || [];
+  tampil();
+}
+const cariItem = () => items.find(i => i.kode_item === $("item").value.split("|")[0].trim());
+const nama = k => items.find(i => i.kode_item === k)?.nama_item || k;
+$("item").oninput = () => {
+  const i = cariItem();
+  $("qty").placeholder = i ? "Qty (" + i.satuan + ")" : "Qty";
+  $("harga").placeholder = "Harga per " + (i ? i.satuan : "satuan") + " (boleh kosong)";
+};
+async function muat() {
+  const r = await db.from("mutasi_barang").select("*").in("tipe", ["Barang Masuk", "Transfer"]).order("id", { ascending: false }).limit(20);
+  if (r.error) { $("hasil").textContent = "Gagal memuat: " + r.error.message; return; }
+  riwayat = r.data;
+  tampil();
+}
+let keranjang = [];
+function isiKeranjang() {
+  $("keranjang").textContent = "";
+  keranjang.forEach((k, n) => {
+    const t = document.createElement("button");
+    t.textContent = nama(k.kode_item) + ": " + k.qty + " (hapus)";
+    t.onclick = () => { keranjang.splice(n, 1); isiKeranjang(); };
+    $("keranjang").append(t, " ");
+  });
+}
+$("dari").onchange = () => {
+  $("harga").hidden = $("dari").value !== "Supplier";
+  $("harga").value = "";
+  keranjang.forEach(k => k.harga_unit = null);
+};
+$("tambah").onclick = () => {
+  const i = cariItem(), qty = Number($("qty").value);
+  if (!i || !(qty > 0)) { $("hasil").textContent = "Pilih item dari daftar dan isi qty lebih dari 0."; return; }
+  keranjang.push({ kode_item: i.kode_item, qty, harga_unit: $("harga").value === "" ? null : Number($("harga").value) });
+  $("item").value = $("qty").value = $("harga").value = $("hasil").textContent = "";
+  isiKeranjang();
+  $("item").focus();
+};
+$("simpan").onclick = async () => {
+  const tgl = $("tgl").value, dari = $("dari").value, ke = $("ke").value, pic = $("pic").value.trim();
+  if (!tgl || !ke || dari === ke || !pic || !keranjang.length) {
+    $("hasil").textContent = "Isi tanggal, tujuan yang berbeda dari asal, PIC, dan minimal satu item di daftar.";
+    return;
+  }
+  $("simpan").disabled = $("tambah").disabled = true;
+  try {
+    const tipe = dari === "Supplier" ? "Barang Masuk" : "Transfer";
+    const awal = (dari === "Supplier" ? "IN-" : "TRF-") + tgl.slice(2).replaceAll("-", "") + "-";
+    const c = await db.from("mutasi_barang").select("keterangan").like("keterangan", awal + "%").order("keterangan", { ascending: false }).limit(1);
+    if (c.error) throw c.error;
+    const no = awal + String((c.data[0] ? Number(c.data[0].keterangan.slice(awal.length)) : 0) + 1).padStart(3, "0");
+    const r = await db.from("mutasi_barang").insert(keranjang.map(k => ({
+      ...k, tanggal: tgl, shift: $("shift").value, dari, ke, tipe, pic, keterangan: no
+    })));
+    if (r.error) throw r.error;
+    keranjang = [];
+    isiKeranjang();
+    $("hasil").textContent = "Tersimpan: " + no;
+    await muat();
+  } catch (e) {
+    $("hasil").textContent = "Gagal menyimpan: " + e.message;
+  }
+  $("simpan").disabled = $("tambah").disabled = false;
+};
+$("keluar").onclick = async () => { await db.auth.signOut(); location.reload(); };
+</script>
+</body>
+</html>
