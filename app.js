@@ -34,7 +34,7 @@ async function muat(){
 }
 
 function halLogin(pesan){
-  let url="",key="";try{url=localStorage.url||"";key=localStorage.key||""}catch(e){}
+  let url="",key="";try{url=localStorage.url||"";key=localStorage.getItem("key")||""}catch(e){}
   $("#v").innerHTML=`<h2>Masuk</h2><div class="f">
   <label>Project URL<input id="url" value="${esc(url)}"></label>
   <label>Publishable key<input id="key" value="${esc(key)}"></label>
@@ -52,7 +52,7 @@ async function masuk(){
     buat(url,key);
     const r=await db.auth.signInWithPassword({email:$("#email").value.trim(),password:$("#pass").value});
     if(r.error)throw r.error;
-    try{localStorage.url=url;localStorage.key=key}catch(e){}
+    try{localStorage.url=url;localStorage.setItem("key",key)}catch(e){}
     muat();
   }catch(e){db=null;halLogin("Gagal masuk: "+e.message)}
 }
@@ -106,8 +106,8 @@ function R(){
 (async function(){
   hdr();
   try{
-    if(localStorage.url&&localStorage.key){
-      buat(localStorage.url,localStorage.key);
+    if(localStorage.url&&localStorage.getItem("key")){
+      buat(localStorage.url,localStorage.getItem("key"));
       const r=await db.auth.getSession();
       if(r.data.session)return muat();
     }
