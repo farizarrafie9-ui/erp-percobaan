@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b5d55">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>ERP Bar & Kitchen</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="app">
+<aside id="sb"><div id="sbh"><b>ERP Bar &amp; Kitchen</b><span>Inventory &amp; Produksi &middot; versi baru</span><button id="sbc" onclick="sb(0)" aria-label="Tutup menu">&times;</button></div><nav id="nav"></nav></aside>
+<div id="ov" onclick="sb(0)"></div>
+<div id="ct">
+<header><button id="mb" onclick="sb(1)" aria-label="Buka menu">&#9776;</button><b id="ht">Beranda</b><button id="rf" onclick="muat()" title="Muat ulang" aria-label="Muat ulang">&#x21bb;<span class="hl"> Muat ulang</span></button><button id="out" onclick="keluar()" title="Keluar" aria-label="Keluar">&#128274;<span class="hl"> Keluar</span></button></header>
+<main id="v"><p style="text-align:center;padding:20px">Memuat data sistem...</p></main>
+</div></div>
+<nav id="bb"><button data-t="dash" onclick="go('dash')"><i>&#127968;</i>Beranda</button><button data-t="stok" onclick="go('stok')"><i>&#128230;</i>Stok</button><button data-t="masuk" onclick="go('masuk')"><i>&#128666;</i>Masuk</button><button data-t="po" onclick="go('po')"><i>&#128203;</i>PO</button><button onclick="sb(1)"><i>&#9776;</i>Menu</button></nav>
+<div id="m" role="status"></div>
+<div id="mdl" onclick="if(event.target===this)closeMdl()"><div id="mdl-c">
+  <div id="mdl-h"><b id="mdl-t"></b><button id="mdl-cls" onclick="closeMdl()">&times;</button></div>
+  <div id="mdl-b"></div>
+</div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="app.js"></script>
+</body></html>
